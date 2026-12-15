@@ -1,0 +1,14 @@
+{
+	# serve the certificate even when the client connects by IP address
+	default_sni {$SITE_ADDRESS}
+	auto_https disable_redirects
+}
+
+https://{$SITE_ADDRESS} {
+	tls {$TLS_MODE}
+
+	@websocket path /websocket /websocket/*
+	reverse_proxy @websocket {$WEBSOCKET_UPSTREAM}
+
+	reverse_proxy odoo:8069
+}

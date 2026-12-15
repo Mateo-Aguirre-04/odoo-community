@@ -1,0 +1,10 @@
+# OCA repositories (branch 18.0) pinned by commit. Format: repo commit
+account-financial-tools 6544deb22ffac9709028a0a49c94b4dfc08948d1
+account-financial-reporting 3d24f5f5ffa6c8cfd71e1b0784c5d5e0e0f1c632
+account-reconcile 092873ed44cc375586338b3de2b28b870c60a0f7
+bank-statement-import a25ec70a5184a11c16fed153677847b80eab1fbe
+mis-builder 62a6c83934181a5271656b3c246bc875b865cf6b
+bank-payment 25778efddffda9574513c413bc0d29e9d537f71b
+server-ux 0ec80b9d9f53c20a6f5b85d82e25fe5a95662f8f
+reporting-engine 6455cbb0ae96ea563e2e4ec787e2f23c5feec57f
+l10n-usa 7a23d65a4ecf590cedb9c9dfb6217f07ade98ab7

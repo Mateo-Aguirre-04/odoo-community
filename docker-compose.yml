@@ -1,0 +1,105 @@
+name: odoo-accounting
+
+services:
+  # One-shot: fixes volume ownership and clears the "ready" mark of the previous start
+  init:
+    build: .
+    image: odoo-accounting:18.0
+    user: root
+    entrypoint: ["/bin/sh", "-c", "rm -f /shared/ready && chown -R odoo:odoo /shared"]
+    volumes:
+      - shared:/shared
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/pg-entrypoint.sh"]
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-odoo}
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - shared:/shared:ro
+      - ./scripts:/scripts:ro
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "odoo", "-d", "postgres"]
+      interval: 10s
+      retries: 6
+      start_period: 30m
+
+  odoo:
+    image: odoo-accounting:18.0
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${ODOO_BIND:-127.0.0.1}:${ODOO_PORT:-8069}:8069"
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD:-odoo}
+      MEMORY: ${MEMORY:-}
+      ODOO_PACKS: ${ODOO_PACKS:-}
+      ODOO_ADMIN_EMAIL: ${ODOO_ADMIN_EMAIL:-}
+      ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD:-}
+      COMPANY_NAME: ${COMPANY_NAME:-}
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - shared:/shared
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8069/web/health"]
+      interval: 30s
+      retries: 5
+      start_period: 1m
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/backup.sh"]
+    init: true
+    environment:
+      PGHOST: db
+      PGUSER: odoo
+      PGPASSWORD: ${DB_PASSWORD:-odoo}
+      BACKUP_COPY_DIR: ${BACKUP_COPY_DIR:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - shared:/shared:ro
+      - ./scripts:/scripts:ro
+      - ./backups:/backups
+      - ${BACKUP_COPY_DIR:-./backups-copy}:/backups-copy
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+  # Optional HTTPS proxy. Enable with COMPOSE_PROFILES=https in .env
+  https:
+    image: caddy:2
+    profiles: ["https"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/scripts/https-entrypoint.sh"]
+    ports:
+      - "${HTTPS_PORT:-8443}:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+      TLS_MODE: ${TLS_MODE:-internal}
+    volumes:
+      - shared:/shared:ro
+      - ./scripts:/scripts:ro
+      - ./config/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      init:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  odoo-data:
+  shared:
+  caddy-data:

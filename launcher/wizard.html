@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Odoo Accounting</title>
+<style>
+  :root { color-scheme: light dark; --accent: #714b67; --line: #8884; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 0 auto; padding: 24px 16px 60px; }
+  h1 { margin: 0 0 4px; } h2 { font-size: 17px; margin: 28px 0 10px; }
+  .cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  .card { flex: 1; min-width: 150px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .card b { display: block; font-size: 22px; }
+  label { display: block; margin: 10px 0 2px; }
+  input[type=text], input[type=password], input[type=number], select { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; border: 1px solid var(--line); border-radius: 6px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+  .check input { margin-top: 5px; }
+  button { font: inherit; font-weight: 600; background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 11px 22px; margin-top: 24px; cursor: pointer; }
+  .box { border-left: 4px solid var(--accent); padding: 8px 14px; background: #8881; }
+  .warn { color: #c0392b; font-weight: 600; }
+  .small { font-size: 13px; opacity: .75; }
+  pre { background: #8881; padding: 10px; border-radius: 8px; overflow: auto; max-height: 260px; font-size: 12px; white-space: pre-wrap; }
+  li.done { opacity: .6; } li.now { font-weight: 700; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Set up Odoo Accounting</h1>
+<div class="small">Odoo 18 Community + OCA modules. You only do this once.</div>
+
+<form id="form">
+  <h2>1. What we detected</h2>
+  <div class="cards">
+    <div class="card">Memory for Docker<b id="ram">…</b></div>
+    <div class="card">Processors<b id="cpus">…</b></div>
+    <div class="card">Free disk<b id="disk">…</b></div>
+  </div>
+  <div class="small">On Windows and macOS these are the resources of the Docker virtual machine, not of the whole computer.</div>
+
+  <h2>2. Memory</h2>
+  <label for="memory">Memory for Odoo and the database: <b id="memoryValue"></b></label>
+  <input type="range" id="memory" step="256">
+  <div class="box" id="plan"></div>
+  <div class="warn" id="warnings"></div>
+
+  <h2>3. Company and sign-in</h2>
+  <label for="company">Company name</label><input type="text" id="company" required>
+  <label for="email">Administrator login or email</label><input type="text" id="email" required autocomplete="username">
+  <label for="password">Password (at least 8 characters)</label><input type="password" id="password" required minlength="8" autocomplete="new-password">
+  <label for="password2">Repeat the password</label><input type="password" id="password2" required autocomplete="new-password">
+  <label for="language">Language</label><select id="language"></select>
+  <label for="db">Database name</label><input type="text" id="db" value="odoo" pattern="[A-Za-z0-9_\-]{1,40}">
+
+  <h2>4. What to install</h2>
+  <div class="small">Odoo accounting with the US chart of accounts is always installed. Everything is free.</div>
+  <div id="packs"></div>
+
+  <h2>5. Automatic backups</h2>
+  <div class="check"><input type="checkbox" id="backup" checked><label for="backup" style="margin:0">Daily backup into the folder <code>backups</code></label></div>
+  <label for="keep">Days to keep</label><input type="number" id="keep" min="1" max="365">
+  <label for="hour">Backup hour (0 to 23, your local time)</label><input type="number" id="hour" min="0" max="23" value="2">
+
+  <button type="submit">Install and launch Odoo</button>
+  <div class="warn" id="formError"></div>
+</form>
+
+<section id="progress" hidden>
+  <h2>Installing</h2>
+  <div class="box" id="master" hidden></div>
+  <ol id="steps"></ol>
+  <p class="warn" id="error"></p>
+  <button type="button" id="retry" hidden>Try again</button>
+  <pre id="log"></pre>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const gb = mb => (mb / 1024).toFixed(1) + " GB";
+let steps = [], timer;
+
+async function api(path, body) {
+  const options = body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {};
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || response.status);
+  return data;
+}
+
+function add(parent, tag, text, props) {
+  const node = Object.assign(document.createElement(tag), props || {});
+  if (text) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+
+async function updatePlan() {
+  const memory = +$("memory").value;
+  $("memoryValue").textContent = gb(memory);
+  const p = await api("/api/plan", {memory_mb: memory});
+  $("plan").textContent = `${p.profile} profile: ${p.workers ? p.workers + " Odoo worker processes" : "Odoo in a single process"}, ` +
+    `up to ${p.soft_mb} MB per process, ${p.postgres.shared_buffers} PostgreSQL cache. Approximate concurrent users: ${p.users}.`;
+  $("warnings").textContent = p.warnings.join(" ");
+}
+
+async function init() {
+  const info = await api("/api/detect");
+  const d = info.detected;
+  steps = info.steps;
+  $("ram").textContent = gb(d.ram_mb);
+  $("cpus").textContent = d.cpus;
+  $("disk").textContent = d.disk_free_gb + " GB";
+  Object.assign($("memory"), {min: Math.min(1024, info.memory_mb), max: Math.ceil(d.ram_mb / 256) * 256});
+  $("memory").value = info.memory_mb;
+  $("memoryValue").parentNode.title = "Suggested: " + gb(info.memory_mb);
+  $("keep").value = info.backup_keep_days;
+  for (const [code, name] of Object.entries(info.languages)) add($("language"), "option", name, {value: code});
+  for (const [key, pack] of Object.entries(info.packs)) {
+    const row = add($("packs"), "label", "", {className: "check"});
+    add(row, "input", "", {type: "checkbox", value: key, checked: pack.default});
+    add(row, "span", pack.label);
+  }
+  $("memory").addEventListener("input", updatePlan);
+  await updatePlan();
+  if ((await api("/api/status")).status !== "idle") showProgress();
+}
+
+function showProgress() {
+  $("form").hidden = true;
+  $("progress").hidden = false;
+  clearInterval(timer);
+  timer = setInterval(poll, 2000);
+  poll();
+}
+
+let finishing = false;
+async function poll() {
+  let s;
+  try { s = await api("/api/status"); }
+  catch { if (finishing) waitForOdoo(); return; }
+  $("steps").replaceChildren();
+  steps.forEach((name, i) => add($("steps"), "li", (i < s.step ? "✓ " : "") + name, {className: i < s.step ? "done" : i === s.step ? "now" : ""}));
+  $("log").textContent = s.log.join("\n");
+  $("error").textContent = s.error;
+  $("retry").hidden = s.status !== "error";
+  if (s.status === "done") finishing = true;
+}
+
+async function waitForOdoo() {
+  try {
+    if ((await api("/web/health")).status === "pass") { clearInterval(timer); location.href = "/web/login"; }
+  } catch { /* Odoo is still starting */ }
+}
+
+$("retry").onclick = () => { clearInterval(timer); $("progress").hidden = true; $("form").hidden = false; };
+
+$("form").onsubmit = async event => {
+  event.preventDefault();
+  $("formError").textContent = "";
+  if ($("password").value !== $("password2").value) { $("formError").textContent = "The passwords do not match."; return; }
+  const offset = new Date().getTimezoneOffset() / 60;
+  try {
+    const result = await api("/api/launch", {
+      company_name: $("company").value, admin_email: $("email").value, admin_password: $("password").value,
+      language: $("language").value, db_name: $("db").value, memory_mb: +$("memory").value,
+      packs: [...document.querySelectorAll("#packs input:checked")].map(i => i.value),
+      backup_enabled: $("backup").checked, backup_keep_days: +$("keep").value,
+      backup_hour_utc: (Math.round(+$("hour").value + offset) + 24) % 24,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    $("master").hidden = false;
+    $("master").textContent = "Master password (store it somewhere safe): " + result.master_password;
+    showProgress();
+  } catch (error) { $("formError").textContent = error.message; }
+};
+
+init();
+</script>
+</body>
+</html>
