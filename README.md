@@ -34,8 +34,8 @@ This repository is private. Sign in to GitHub on the new computer with the
 
 ```sh
 gh auth login
-gh repo clone Mateo-Aguirre-04/odoo-accounting-us
-cd odoo-accounting-us
+gh repo clone Mateo-Aguirre-04/odoo-community
+cd odoo-community
 ```
 
 Without the CLI, use **Code > Download ZIP** on the repository page and unzip it.
